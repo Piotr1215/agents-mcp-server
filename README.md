@@ -113,7 +113,8 @@ Client config for Claude Code:
 
 | Env | Default | Notes |
 |---|---|---|
-| `AGENTS_NATS_URL` | `nats://nats.nats.svc:4222` | NATS endpoint; startup retries when unreachable |
+| `AGENTS_NATS_URL` | `nats://nats.nats.svc:4222` | NATS endpoint using `nats://`, `tls://`, `ws://`, or `wss://`; WebSocket requires Node.js 22 or newer; startup retries when unreachable |
+| `AGENTS_NATS_NKEY_SEED_FILE` | _unset_ | Path to a NATS user NKey seed file (`SU...`). When set, the server and `snd` log in with it and fail at startup if the file is missing or not a user seed; unset connects anonymously |
 | `AGENTS_TRANSPORT` | `stdio` (code default; no default in the Docker image) | `stdio` or `http` |
 | `AGENTS_HTTP_PORT` | `3000` (code default) | HTTP mode only |
 | `AGENTS_HTTP_HOST` | `127.0.0.1` | Bind address in HTTP mode; set explicitly for containers or remote access |
@@ -138,7 +139,7 @@ snd --human … <msg...>        prefix payload with [HUMAN] (wrapper does this f
 snd --tail                    subscribe to every DM/broadcast/channel event on the bus (read-only)
 ```
 
-Only dependency is `AGENTS_NATS_URL`. `snd` talks NATS directly, so it works the same regardless of which MCP transport mode you're on.
+`snd` reads `AGENTS_NATS_URL` and `AGENTS_NATS_NKEY_SEED_FILE` and talks NATS directly, so it works the same regardless of which MCP transport mode you're on.
 
 ## Real-time session push
 
