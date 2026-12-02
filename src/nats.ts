@@ -9,6 +9,7 @@
 import { hostname } from "os";
 import type { NatsConnection, Subscription } from "nats";
 import { natsAuthOptions } from "./nats-auth.js";
+import { connectNats } from "./nats-connect.js";
 
 export interface PresenceBeat {
   agent_id: string;
@@ -120,6 +121,7 @@ export class NatsTransport {
   private dmLoop: Promise<void> | null = null;
   private broadcastLoop: Promise<void> | null = null;
   private statusLoop: Promise<void> | null = null;
+  private statusStream: (AsyncIterable<{ type: string; data?: unknown }> & { stop?: () => void }) | null = null;
   private closed = false;
 
   constructor(config: NatsTransportConfig) {
@@ -132,11 +134,10 @@ export class NatsTransport {
     this.onDirectMessage = config.onDirectMessage ?? (() => {});
     this.onBroadcast = config.onBroadcast ?? (() => {});
     this.connector = config.connector ?? (async (url) => {
-      const nats = await import("nats");
       // Infinite reconnect: broker flaps longer than the default 20s budget
       // (10 attempts × 2000ms) would permanently silence this session until
       // process restart. See Piotr1215/claude#120.
-      return nats.connect({
+      return connectNats({
         servers: url,
         name: `agents-mcp@${this.host}`,
         maxReconnectAttempts: -1,
@@ -283,12 +284,14 @@ export class NatsTransport {
     this.channelSub = null;
     this.dmSub = null;
     this.broadcastSub = null;
-    // Closing the connection ends its status iterator. Waiting for that
-    // iterator before draining would hang cleanup after a failed history init.
+    // Drain before waiting for consumers, then stop the client status iterator.
+    // The WebSocket client does not end its status iterator on connection close.
     if (this.nc) {
       await this.nc.drain().catch(() => { /* best-effort */ });
       this.nc = null;
     }
+    this.statusStream?.stop?.();
+    this.statusStream = null;
     for (const loop of [this.presenceLoop, this.channelLoop, this.dmLoop, this.broadcastLoop, this.statusLoop]) {
       if (loop) { try { await loop; } catch { /* drained */ } }
     }
@@ -334,6 +337,7 @@ export class NatsTransport {
     try {
       stream = nc.status() as AsyncIterable<{ type: string; data?: unknown }>;
       if (!stream || typeof (stream as AsyncIterable<unknown>)[Symbol.asyncIterator] !== "function") return;
+      this.statusStream = stream;
     } catch {
       return;
     }
