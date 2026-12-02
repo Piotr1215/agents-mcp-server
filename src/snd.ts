@@ -2,6 +2,7 @@
 import { connect, type Subscription } from "nats";
 import { Buffer } from "node:buffer";
 import process from "node:process";
+import { natsAuthOptions } from "./nats-auth.js";
 
 const USAGE = `snd — publisher + spectator for agents comms bus
 
@@ -136,7 +137,7 @@ async function runPublish(parsed: PublishArgs, url: string): Promise<void> {
       };
 
   try {
-    const nc = await connect({ servers: url, timeout: 3000 });
+    const nc = await connect({ servers: url, timeout: 3000, ...natsAuthOptions() });
     nc.publish(subject, Buffer.from(JSON.stringify(payload)));
     await nc.drain();
     const label = parsed.kind === "dm" ? `-> ${parsed.target}` : `-> g:${parsed.target}`;
@@ -149,7 +150,7 @@ async function runPublish(parsed: PublishArgs, url: string): Promise<void> {
 async function runTail(url: string): Promise<void> {
   let nc;
   try {
-    nc = await connect({ servers: url, timeout: 3000 });
+    nc = await connect({ servers: url, timeout: 3000, ...natsAuthOptions() });
   } catch (err) {
     fail(`[snd --tail] connect failed: ${err instanceof Error ? err.message : err}`, 2);
   }

@@ -8,6 +8,7 @@
 // DMs and group broadcasts are still local tmux delivery only.
 import { hostname } from "os";
 import type { NatsConnection, Subscription } from "nats";
+import { natsAuthOptions } from "./nats-auth.js";
 
 export interface PresenceBeat {
   agent_id: string;
@@ -141,6 +142,7 @@ export class NatsTransport {
         maxReconnectAttempts: -1,
         reconnectTimeWait: 2000,
         pingInterval: 20_000,
+        ...natsAuthOptions(),
       });
     });
   }
@@ -464,7 +466,15 @@ export async function initNatsTransport(config: NatsTransportConfig): Promise<Na
     console.error(`[nats] connected to ${config.url} as ${transport.getHost()}`);
     return transport;
   } catch (err) {
-    console.error(`[nats] disabled — connect failed: ${err instanceof Error ? err.message : err}`);
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(`[nats] disabled — connect failed: ${message}`);
+    if (/authorization violation/i.test(message)) {
+      console.error(
+        process.env.AGENTS_NATS_NKEY_SEED_FILE
+          ? "[nats] the broker refused this NKey: ask its operator to list the public key of AGENTS_NATS_NKEY_SEED_FILE"
+          : "[nats] the broker requires login: set AGENTS_NATS_NKEY_SEED_FILE to a user seed file",
+      );
+    }
     return null;
   }
 }
