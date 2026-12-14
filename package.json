@@ -30,7 +30,8 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",
-    "nats": "^2.29.3"
+    "nats": "^2.29.3",
+    "nats.ws": "^1.30.3"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
