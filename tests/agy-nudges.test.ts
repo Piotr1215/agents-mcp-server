@@ -67,6 +67,13 @@ describe("agyComposerEmpty", () => {
     expect(agyComposerEmpty(screen("\x1b[94m>\x1b[39m hello probe", "? for shortcuts"))).toBe(false);
   });
 
+  it("finds the prompt box when its lower divider carries the context indicator", () => {
+    const lines = ["● Done", RULE, ">", `${"─".repeat(40)} ctx 93% ──`, "Gemini 4 Neon (High) 93%"];
+    expect(agyComposerEmpty(lines.join("\n"))).toBe(true);
+    lines[2] = "> half typed";
+    expect(agyComposerEmpty(lines.join("\n"))).toBe(false);
+  });
+
   it("reads the last prompt box when a status line sits below it", () => {
     expect(agyComposerEmpty(`${IDLE}\nctx 42% · quota 80%`)).toBe(true);
   });
