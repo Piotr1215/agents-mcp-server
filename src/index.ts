@@ -49,6 +49,7 @@ import {
   resolveCodexNudgeTimeoutMs,
 } from "./codex-nudges.js";
 import { AgyPaneDelivery, agyPaneFromEnv } from "./agy-nudges.js";
+import { AgyServerClient, readAgyServerInfo, servesSharedServer } from "./agy-server.js";
 import { clipContent, fitToBudget, limitSchema, sinceIdSchema } from "./bounds.js";
 import { readHttpSecurityPolicy, validateHttpRequest, type HttpSecurityPolicy } from "./http-security.js";
 
@@ -640,13 +641,20 @@ async function pushOne(session: Session, params: Record<string, unknown>): Promi
   }
 }
 
-// agy has no push channel, so a server agy spawned types into agy's pane.
-// Resolved once: the parent process and pane do not change.
+// agy has no push channel. Under agy's shared server (nagy), a message is
+// posted into the conversation through the server's API; otherwise, or when
+// that fails, it is typed into agy's pane. Resolved once: the parent process
+// and pane do not change, and the server info is re-read for each post.
 let agyPaneDelivery: AgyPaneDelivery | null | undefined;
 function agyDelivery(): AgyPaneDelivery | null {
   if (agyPaneDelivery === undefined) {
     const pane = agyPaneFromEnv();
-    agyPaneDelivery = pane ? new AgyPaneDelivery({ pane }) : null;
+    let postToServer: ((text: string, recipient?: string) => Promise<boolean>) | undefined;
+    if (pane && servesSharedServer(readAgyServerInfo(), process.ppid)) {
+      const client = new AgyServerClient(() => readAgyServerInfo());
+      postToServer = (text, recipient) => client.send(text, recipient);
+    }
+    agyPaneDelivery = pane ? new AgyPaneDelivery({ pane, postToServer }) : null;
   }
   return agyPaneDelivery;
 }
@@ -731,6 +739,7 @@ export async function pushToSessions(
     const agy = agyDelivery();
     if (agy) {
       void agy.enqueue({
+        recipient: session.getBinding()?.name,
         fromAgent: msg.fromAgent,
         content: msg.content,
         originHost: msg.originHost,

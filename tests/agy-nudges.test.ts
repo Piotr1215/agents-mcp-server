@@ -140,6 +140,30 @@ describe("AgyPaneDelivery", () => {
     ]);
   });
 
+  it("posts through the shared server first and types nothing when that works", async () => {
+    const { tmux, sent } = fakeTmux([IDLE]);
+    const posted: Array<[string, string | undefined]> = [];
+    const delivery = new AgyPaneDelivery({
+      pane: "%46", tmux, ...clock(),
+      postToServer: async (text, recipient) => { posted.push([text, recipient]); return true; },
+    });
+    await delivery.enqueue({ ...message, recipient: "gemini" });
+
+    expect(posted).toEqual([["<dm> [klod@serval] Neon works", "gemini"]]);
+    expect(sent).toEqual([]);
+  });
+
+  it("types the message when the server post fails", async () => {
+    const { tmux, sent } = fakeTmux([IDLE]);
+    const delivery = new AgyPaneDelivery({ pane: "%46", tmux, ...clock(), postToServer: async () => false });
+    await delivery.enqueue(message);
+
+    expect(sent).toEqual([
+      ["send-keys", "-t", "%46", "-l", "<dm> [klod@serval] Neon works"],
+      ["send-keys", "-t", "%46", "Enter"],
+    ]);
+  });
+
   it("keeps draining after one tmux failure", async () => {
     let calls = 0;
     const sent: string[] = [];

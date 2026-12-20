@@ -19,6 +19,8 @@ export interface AgyNudge {
   kind?: "dm" | "broadcast" | "channel";
   group?: string;
   channel?: string;
+  // The registered name of the bus session it is for.
+  recipient?: string;
 }
 
 export interface AgyDeliveryOptions {
@@ -28,6 +30,9 @@ export interface AgyDeliveryOptions {
   maxWaitMs?: number;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
+  // Tried first for each message: posts it through agy's shared server. False
+  // means it did not go out, and the message is typed into the pane instead.
+  postToServer?: (text: string, recipient?: string) => Promise<boolean>;
 }
 
 // Same tags as the Codex nudge, on one line: a newline would submit early.
@@ -85,7 +90,7 @@ const defaultTmux: TmuxRunner = (args) =>
   });
 
 export class AgyPaneDelivery {
-  private readonly queue: string[] = [];
+  private readonly queue: Array<{ text: string; recipient?: string }> = [];
   private draining: Promise<void> | null = null;
   private readonly tmux: TmuxRunner;
   private readonly pollMs: number;
@@ -115,7 +120,7 @@ export class AgyPaneDelivery {
   // Messages go out one at a time, in arrival order. The returned promise
   // settles when the queue drains; the bus fan-out does not wait on it.
   enqueue(message: AgyNudge): Promise<void> {
-    this.queue.push(formatAgyNudge(message));
+    this.queue.push({ text: formatAgyNudge(message), recipient: message.recipient });
     this.draining ??= this.drain().finally(() => {
       this.draining = null;
     });
@@ -124,8 +129,12 @@ export class AgyPaneDelivery {
 
   private async drain(): Promise<void> {
     while (this.queue.length > 0) {
-      const text = this.queue[0];
+      const { text, recipient } = this.queue[0];
       try {
+        if (this.options.postToServer && (await this.options.postToServer(text, recipient))) {
+          this.queue.shift();
+          continue;
+        }
         if (!(await this.typeWhenEmpty(text))) {
           console.error(`[agy-nudge] composer in ${this.options.pane} stayed busy; dropped: ${text.slice(0, 80)}`);
         }
