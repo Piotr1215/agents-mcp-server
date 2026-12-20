@@ -87,7 +87,7 @@ interface RawEnvelope {
   };
 }
 
-async function drain(filterSubjects: string[], limit: number, minSeq?: number): Promise<RawEnvelope[]> {
+async function drain(filterSubjects: string[], limit: number, minSeq?: number, matches?: (env: RawEnvelope) => boolean): Promise<RawEnvelope[]> {
   if (!nc) throw new Error("history: init() not called");
   const js = nc.jetstream();
   const jsm = await nc.jetstreamManager();
@@ -124,6 +124,7 @@ async function drain(filterSubjects: string[], limit: number, minSeq?: number): 
       }
       if (matchingTotal > 0) fetchLimit = matchingTotal;
     } catch (err) {
+      if (matches) throw err;
       console.error("[history] subject info fetch failed, falling back to limit:", err);
     }
   }
@@ -151,6 +152,11 @@ async function drain(filterSubjects: string[], limit: number, minSeq?: number): 
     }
   } finally {
     await jsm.consumers.delete(STREAM_NAME, consumerName).catch(() => { /* best effort */ });
+  }
+  if (matches) {
+    for (let i = out.length - 1; i >= 0; i--) {
+      if (!matches(out[i])) out.splice(i, 1);
+    }
   }
   out.sort((a, b) => a.stream_seq - b.stream_seq);
   // For "latest N" reads, the fetch above pulled every matching message; slice
@@ -199,14 +205,15 @@ export async function getGroupHistory(group: string, limit = 50): Promise<Histor
 export async function getDmHistory(agent1: string, agent2: string, limit = 50): Promise<HistoryMessage[]> {
   const envs = await drain(
     [`${SUBJECT_PREFIX_DM}${encode(agent1)}`, `${SUBJECT_PREFIX_DM}${encode(agent1)}.resolved`, `${SUBJECT_PREFIX_DM}${encode(agent2)}`, `${SUBJECT_PREFIX_DM}${encode(agent2)}.resolved`],
-    limit * 2,
+    limit,
+    undefined,
+    (e) => {
+      const f = e.payload.from_agent;
+      const t = e.payload.to_agent;
+      return (f === agent1 && t === agent2) || (f === agent2 && t === agent1);
+    },
   );
-  const filtered = envs.filter((e) => {
-    const f = e.payload.from_agent;
-    const t = e.payload.to_agent;
-    return (f === agent1 && t === agent2) || (f === agent2 && t === agent1);
-  });
-  return filtered.slice(-limit).map(toHistoryMessage);
+  return envs.map(toHistoryMessage);
 }
 
 export async function getMessagesSince(sinceId: number, limit = 100): Promise<HistoryMessage[]> {

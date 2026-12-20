@@ -48,6 +48,7 @@ import {
   readCodexBinding,
   resolveCodexNudgeTimeoutMs,
 } from "./codex-nudges.js";
+import { AgyPaneDelivery, agyPaneFromEnv } from "./agy-nudges.js";
 import { clipContent, fitToBudget, limitSchema, sinceIdSchema } from "./bounds.js";
 import { readHttpSecurityPolicy, validateHttpRequest, type HttpSecurityPolicy } from "./http-security.js";
 
@@ -297,6 +298,7 @@ export function createMcpServer(
         .map((a) => ({ name: a.name, group: a.group_name }));
 
       session.setBinding({ name, group: groupName, agentId });
+      await agyDelivery()?.label(name, groupName);
 
       if (natsTransport) {
         const localAgent = { agent_id: agentId, name, group: groupName };
@@ -638,6 +640,17 @@ async function pushOne(session: Session, params: Record<string, unknown>): Promi
   }
 }
 
+// agy has no push channel, so a server agy spawned types into agy's pane.
+// Resolved once: the parent process and pane do not change.
+let agyPaneDelivery: AgyPaneDelivery | null | undefined;
+function agyDelivery(): AgyPaneDelivery | null {
+  if (agyPaneDelivery === undefined) {
+    const pane = agyPaneFromEnv();
+    agyPaneDelivery = pane ? new AgyPaneDelivery({ pane }) : null;
+  }
+  return agyPaneDelivery;
+}
+
 // Fan incoming NATS messages out to every bound session whose binding matches
 // the target. Own-sends are suppressed at the binding layer: the sender's
 // session sees the tool response, not an echoed <channel> tag. Pushes run in
@@ -714,6 +727,17 @@ export async function pushToSessions(
           console.error("[codex-nudge] delivery failed:", err instanceof Error ? err.message : err);
         }),
       );
+    }
+    const agy = agyDelivery();
+    if (agy) {
+      void agy.enqueue({
+        fromAgent: msg.fromAgent,
+        content: msg.content,
+        originHost: msg.originHost,
+        kind,
+        ...(kind === "broadcast" ? { group: msg.group } : {}),
+        ...(kind === "channel" ? { channel: msg.channel } : {}),
+      });
     }
     tasks.push(
       pushOne(session, params as Record<string, unknown>).catch((err) => {
