@@ -58,6 +58,15 @@ describe("agyComposerEmpty", () => {
     expect(agyComposerEmpty("Welcome to Antigravity CLI!\nChoose your color scheme:")).toBe(false);
   });
 
+  it("treats agy's grey placeholder hint as an empty prompt box", () => {
+    const styled = screen("\x1b[94m>\x1b[39m \x1b[90mAuto mode: edits & safe commands auto-approved\x1b[39m", "? for shortcuts");
+    expect(agyComposerEmpty(styled)).toBe(true);
+  });
+
+  it("treats default-colour text after the prompt as unsent input", () => {
+    expect(agyComposerEmpty(screen("\x1b[94m>\x1b[39m hello probe", "? for shortcuts"))).toBe(false);
+  });
+
   it("reads the last prompt box when a status line sits below it", () => {
     expect(agyComposerEmpty(`${IDLE}\nctx 42% · quota 80%`)).toBe(true);
   });
@@ -111,6 +120,16 @@ describe("AgyPaneDelivery", () => {
     expect(sent.filter((args) => args.includes("-l")).map((args) => args.at(-1))).toEqual([
       "<dm> [klod@serval] first",
       "<dm> [klod@serval] second",
+    ]);
+  });
+
+  it("labels the pane with the registered name and group", async () => {
+    const { tmux, sent } = fakeTmux([IDLE]);
+    await new AgyPaneDelivery({ pane: "%46", tmux, ...clock() }).label("gemini", "default");
+
+    expect(sent).toEqual([
+      ["set-option", "-p", "-t", "%46", "@agent_name", "gemini"],
+      ["set-option", "-p", "-t", "%46", "@agent_group", "default"],
     ]);
   });
 

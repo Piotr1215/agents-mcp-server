@@ -41,11 +41,19 @@ export function formatAgyNudge(message: AgyNudge): string {
 }
 
 const RULE = /^─{10,}$/;
+// agy draws its placeholder hint in grey (SGR 90) and typed input in the
+// default colour, so a grey run is not input.
+const GREY_RUN = /\x1b\[90m[^\x1b]*/g;
+const SGR = /\x1b\[[0-9;]*m/g;
 
 // The agy prompt box is a bare ">" between two horizontal rules. Anything after
-// the ">" is someone's unsent input.
+// the ">" is someone's unsent input. Takes `capture-pane -p -e` output; plain
+// text works too.
 export function agyComposerEmpty(capture: string): boolean {
-  const lines = capture.split("\n").map((line) => line.trimEnd()).filter((line) => line.length > 0);
+  const lines = capture
+    .split("\n")
+    .map((line) => line.replace(GREY_RUN, "").replace(SGR, "").trimEnd())
+    .filter((line) => line.length > 0);
   for (let i = lines.length - 3; i >= 0; i--) {
     if (RULE.test(lines[i].trim()) && RULE.test(lines[i + 2].trim())) {
       return lines[i + 1].trim() === ">";
@@ -92,6 +100,17 @@ export class AgyPaneDelivery {
     this.now = options.now ?? Date.now;
   }
 
+  // The tmux border shows [AGENT: name@group] from these pane options, which
+  // Claude's register hook sets; agy runs no such hook.
+  async label(name: string, group: string): Promise<void> {
+    try {
+      await this.tmux(["set-option", "-p", "-t", this.options.pane, "@agent_name", name]);
+      await this.tmux(["set-option", "-p", "-t", this.options.pane, "@agent_group", group]);
+    } catch (error) {
+      console.error("[agy-nudge] pane label failed:", error instanceof Error ? error.message : error);
+    }
+  }
+
   // Messages go out one at a time, in arrival order. The returned promise
   // settles when the queue drains; the bus fan-out does not wait on it.
   enqueue(message: AgyNudge): Promise<void> {
@@ -120,7 +139,7 @@ export class AgyPaneDelivery {
     const pane = this.options.pane;
     const deadline = this.now() + this.maxWaitMs;
     while (this.now() <= deadline) {
-      if (agyComposerEmpty(await this.tmux(["capture-pane", "-p", "-t", pane]))) {
+      if (agyComposerEmpty(await this.tmux(["capture-pane", "-p", "-e", "-t", pane]))) {
         await this.tmux(["send-keys", "-t", pane, "-l", text]);
         await this.sleep(300);
         await this.tmux(["send-keys", "-t", pane, "Enter"]);

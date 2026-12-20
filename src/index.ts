@@ -298,6 +298,7 @@ export function createMcpServer(
         .map((a) => ({ name: a.name, group: a.group_name }));
 
       session.setBinding({ name, group: groupName, agentId });
+      await agyDelivery()?.label(name, groupName);
 
       if (natsTransport) {
         const localAgent = { agent_id: agentId, name, group: groupName };
