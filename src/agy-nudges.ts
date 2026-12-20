@@ -40,7 +40,8 @@ export function formatAgyNudge(message: AgyNudge): string {
     .trim();
 }
 
-const RULE = /^─{10,}$/;
+// A divider may carry agy's usage indicator, as in "──── ctx 42% ──".
+const RULE = /^─{10,}(?:\s.*)?$/;
 // agy draws its placeholder hint in grey (SGR 90) and typed input in the
 // default colour, so a grey run is not input.
 const GREY_RUN = /\x1b\[90m[^\x1b]*/g;
