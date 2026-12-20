@@ -71,20 +71,23 @@ export function conversationsHeldBy(
   presenceDir = join(homedir(), ".gemini", "antigravity-cli", "presence"),
   readLocks: () => string = () => readFileSync("/proc/locks", "utf8"),
   list: (dir: string) => string[] = (dir) => readdirSync(dir),
-  inodeOf: (path: string) => number = (path) => statSync(path).ino,
+  fileId: (path: string) => { dev: number; ino: number } = (path) => statSync(path),
 ): Set<string> {
+  // /proc/locks names a file as MAJ:MIN:INODE, major and minor in hex.
   const held = new Set<string>();
   for (const line of readLocks().split("\n")) {
     const fields = line.trim().split(/\s+/);
     if (fields[1] !== "FLOCK" || Number(fields[4]) !== pid) continue;
-    const inode = Number(fields[5]?.split(":")[2]);
-    if (Number.isFinite(inode)) held.add(String(inode));
+    const [major, minor, inode] = (fields[5] ?? "").split(":");
+    if (inode === undefined) continue;
+    held.add(`${makedev(parseInt(major, 16), parseInt(minor, 16))}:${inode}`);
   }
   const ids = new Set<string>();
   for (const name of list(presenceDir)) {
     if (!name.endsWith(".lock")) continue;
     try {
-      if (held.has(String(inodeOf(join(presenceDir, name))))) ids.add(name.slice(0, -".lock".length));
+      const id = fileId(join(presenceDir, name));
+      if (held.has(`${id.dev}:${id.ino}`)) ids.add(name.slice(0, -".lock".length));
     } catch {
       // The lock file went away between listing and stat.
     }
@@ -92,91 +95,86 @@ export function conversationsHeldBy(
   return ids;
 }
 
+// Linux's dev_t encoding, as stat() reports st_dev.
+function makedev(major: number, minor: number): number {
+  return (minor & 0xff) + (major & 0xfff) * 0x100 + (minor & ~0xff) * 0x1000;
+}
+
 const BUS_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
 
+export interface AgyBinding {
+  conversationId: string;
+  pane: string;
+}
+
 // A PostToolUse hook in Gemini's config writes this file when the agent calls
-// agent_register, naming the conversation that registered: the exact target.
+// agent_register, naming the conversation and pane that registered.
 export function boundConversation(
   name: string | undefined,
   dir = join(homedir(), ".local", "state", "agy-bindings"),
   read: (p: string) => string = (p) => readFileSync(p, "utf8"),
-): string | null {
+): AgyBinding | null {
   if (!name || !BUS_NAME.test(name)) return null;
   try {
-    const id = (JSON.parse(read(join(dir, `${name}.json`))) as { conversation_id?: unknown }).conversation_id;
-    return typeof id === "string" && id.length > 0 ? id : null;
+    const raw = JSON.parse(read(join(dir, `${name}.json`))) as { conversation_id?: unknown; pane?: unknown };
+    if (typeof raw.conversation_id !== "string" || raw.conversation_id.length === 0) return null;
+    return { conversationId: raw.conversation_id, pane: typeof raw.pane === "string" ? raw.pane : "" };
   } catch {
     return null;
   }
 }
 
-interface TrajectorySummary {
-  lastModifiedTime?: string;
-  [key: string]: unknown;
-}
-
-// Of the conversations this server runs, the one touched last.
-export function latestCascadeId(
-  summaries: Record<string, TrajectorySummary> | undefined,
-  allowed: Set<string>,
-): string | null {
-  let best: { id: string; at: number } | null = null;
-  for (const [id, summary] of Object.entries(summaries ?? {})) {
-    if (!allowed.has(id)) continue;
-    const at = Date.parse(String(summary?.lastModifiedTime ?? ""));
-    const when = Number.isNaN(at) ? 0 : at;
-    if (!best || when > best.at) best = { id, at: when };
-  }
-  return best?.id ?? null;
-}
-
 export class AgyServerClient {
   constructor(
+    private readonly pane: string,
     private readonly info: () => AgyServerInfo | null,
     private readonly post: HttpPost = defaultPost,
     private readonly heldBy: (pid: number) => Set<string> = (pid) => conversationsHeldBy(pid),
-    private readonly boundTo: (name: string | undefined) => string | null = (name) => boundConversation(name),
+    private readonly boundTo: (name: string | undefined) => AgyBinding | null = (name) => boundConversation(name),
   ) {}
 
-  private async call(method: string, body: unknown): Promise<unknown> {
-    const info = this.info();
-    if (!info) throw new Error("no agy shared server");
-    const response = await this.post(
-      `http://127.0.0.1:${info.port}${SERVICE}${method}`,
-      {
-        "content-type": "application/json",
-        "connect-protocol-version": "1",
-        "x-antigravity-csrf-token": info.csrfToken,
-      },
-      JSON.stringify(body),
-    );
-    if (response.status !== 200) throw new Error(`${method} returned HTTP ${response.status}`);
-    return response.text ? JSON.parse(response.text) : {};
-  }
-
   // Posts text as a user message into the recipient's conversation: the one its
-  // agent_register bound, else the one this server touched last. Only
-  // conversations this server runs qualify. False when the server, the
-  // conversation or the call is missing, so the caller can type instead.
+  // agent_register bound from this pane, or, with no usable binding, the only
+  // conversation the server runs. Only conversations whose presence lock this
+  // server holds qualify, and one read of the server info serves both the
+  // check and the post. False when that does not settle one conversation or
+  // the server refuses the post: nothing went in, so the caller types it. A
+  // post whose outcome is unknown counts as sent, since typing could double it.
   async send(text: string, recipient?: string): Promise<boolean> {
+    let cascadeId: string | null = null;
+    let info: AgyServerInfo | null = null;
     try {
-      const info = this.info();
+      info = this.info();
       if (!info) return false;
       const held = this.heldBy(info.pid);
       const bound = this.boundTo(recipient);
-      let cascadeId = bound && held.has(bound) ? bound : null;
-      if (!cascadeId) {
-        const all = (await this.call("GetAllCascadeTrajectories", {})) as {
-          trajectorySummaries?: Record<string, TrajectorySummary>;
-        };
-        cascadeId = latestCascadeId(all.trajectorySummaries, held);
-      }
-      if (!cascadeId) return false;
-      await this.call("SendUserCascadeMessage", { cascadeId, items: [{ text }] });
-      return true;
+      if (bound && bound.pane === this.pane && held.has(bound.conversationId)) cascadeId = bound.conversationId;
+      else if (held.size === 1) cascadeId = [...held][0];
     } catch (error) {
-      console.error("[agy-server] post failed, typing instead:", error instanceof Error ? error.message : error);
+      console.error("[agy-server] no target, typing instead:", error instanceof Error ? error.message : error);
       return false;
     }
+    if (!cascadeId) return false;
+    let status: number;
+    try {
+      ({ status } = await this.post(
+        `http://127.0.0.1:${info.port}${SERVICE}SendUserCascadeMessage`,
+        {
+          "content-type": "application/json",
+          "connect-protocol-version": "1",
+          "x-antigravity-csrf-token": info.csrfToken,
+        },
+        JSON.stringify({ cascadeId, items: [{ text }] }),
+      ));
+    } catch (error) {
+      console.error(
+        `[agy-server] post to ${cascadeId} has an unknown outcome; not typing it again:`,
+        error instanceof Error ? error.message : error,
+      );
+      return true;
+    }
+    if (status === 200) return true;
+    console.error(`[agy-server] post to ${cascadeId} refused with HTTP ${status}; typing instead`);
+    return false;
   }
 }

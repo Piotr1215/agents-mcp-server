@@ -651,7 +651,7 @@ function agyDelivery(): AgyPaneDelivery | null {
     const pane = agyPaneFromEnv();
     let postToServer: ((text: string, recipient?: string) => Promise<boolean>) | undefined;
     if (pane && servesSharedServer(readAgyServerInfo(), process.ppid)) {
-      const client = new AgyServerClient(() => readAgyServerInfo());
+      const client = new AgyServerClient(pane, () => readAgyServerInfo());
       postToServer = (text, recipient) => client.send(text, recipient);
     }
     agyPaneDelivery = pane ? new AgyPaneDelivery({ pane, postToServer }) : null;
