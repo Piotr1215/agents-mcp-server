@@ -55,14 +55,16 @@ const SGR = /\x1b\[[0-9;]*m/g;
 // The agy prompt box is a bare ">" between two horizontal rules. Anything after
 // the ">" is someone's unsent input. Takes `capture-pane -p -e` output; plain
 // text works too.
+// agy greys the dividers while a turn runs, so they are matched with colour
+// stripped; only the prompt line drops its grey placeholder text.
 export function agyComposerEmpty(capture: string): boolean {
   const lines = capture
     .split("\n")
-    .map((line) => line.replace(GREY_RUN, "").replace(SGR, "").trimEnd())
-    .filter((line) => line.length > 0);
+    .map((raw) => ({ raw, plain: raw.replace(SGR, "").trim() }))
+    .filter((line) => line.plain.length > 0);
   for (let i = lines.length - 3; i >= 0; i--) {
-    if (RULE.test(lines[i].trim()) && RULE.test(lines[i + 2].trim())) {
-      return lines[i + 1].trim() === ">";
+    if (RULE.test(lines[i].plain) && RULE.test(lines[i + 2].plain)) {
+      return lines[i + 1].raw.replace(GREY_RUN, "").replace(SGR, "").trim() === ">";
     }
   }
   return false;

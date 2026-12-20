@@ -74,6 +74,19 @@ describe("agyComposerEmpty", () => {
     expect(agyComposerEmpty(lines.join("\n"))).toBe(false);
   });
 
+  it("finds the prompt box when a running turn greys its dividers", () => {
+    const rule = "\x1b[90m" + "─".repeat(60);
+    const busy = [
+      "\x1b[90m▸ you are restarted (alt+m to send immediately)\x1b[39m",
+      rule,
+      "\x1b[94m>\x1b[39m",
+      "\x1b[90m" + "─".repeat(50) + " ctx 24% ──",
+      "Gemini 4 Neon (High) 24%",
+    ].join("\n");
+    expect(agyComposerEmpty(busy)).toBe(true);
+    expect(agyComposerEmpty(busy.replace("\x1b[94m>\x1b[39m", "\x1b[94m>\x1b[39m half typed"))).toBe(false);
+  });
+
   it("reads the last prompt box when a status line sits below it", () => {
     expect(agyComposerEmpty(`${IDLE}\nctx 42% · quota 80%`)).toBe(true);
   });
