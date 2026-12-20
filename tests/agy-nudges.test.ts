@@ -67,6 +67,13 @@ describe("agyComposerEmpty", () => {
     expect(agyComposerEmpty(screen("\x1b[94m>\x1b[39m hello probe", "? for shortcuts"))).toBe(false);
   });
 
+  it("finds the prompt box when its lower divider carries the context indicator", () => {
+    const lines = ["● Done", RULE, ">", `${"─".repeat(40)} ctx 93% ──`, "Gemini 4 Neon (High) 93%"];
+    expect(agyComposerEmpty(lines.join("\n"))).toBe(true);
+    lines[2] = "> half typed";
+    expect(agyComposerEmpty(lines.join("\n"))).toBe(false);
+  });
+
   it("reads the last prompt box when a status line sits below it", () => {
     expect(agyComposerEmpty(`${IDLE}\nctx 42% · quota 80%`)).toBe(true);
   });
@@ -130,6 +137,30 @@ describe("AgyPaneDelivery", () => {
     expect(sent).toEqual([
       ["set-option", "-p", "-t", "%46", "@agent_name", "gemini"],
       ["set-option", "-p", "-t", "%46", "@agent_group", "default"],
+    ]);
+  });
+
+  it("posts through the shared server first and types nothing when that works", async () => {
+    const { tmux, sent } = fakeTmux([IDLE]);
+    const posted: Array<[string, string | undefined]> = [];
+    const delivery = new AgyPaneDelivery({
+      pane: "%46", tmux, ...clock(),
+      postToServer: async (text, recipient) => { posted.push([text, recipient]); return true; },
+    });
+    await delivery.enqueue({ ...message, recipient: "gemini" });
+
+    expect(posted).toEqual([["<dm> [klod@serval] Neon works", "gemini"]]);
+    expect(sent).toEqual([]);
+  });
+
+  it("types the message when the server post fails", async () => {
+    const { tmux, sent } = fakeTmux([IDLE]);
+    const delivery = new AgyPaneDelivery({ pane: "%46", tmux, ...clock(), postToServer: async () => false });
+    await delivery.enqueue(message);
+
+    expect(sent).toEqual([
+      ["send-keys", "-t", "%46", "-l", "<dm> [klod@serval] Neon works"],
+      ["send-keys", "-t", "%46", "Enter"],
     ]);
   });
 
