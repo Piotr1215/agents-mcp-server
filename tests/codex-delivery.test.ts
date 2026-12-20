@@ -12,6 +12,7 @@ import { readHttpSecurityPolicy } from "../src/http-security.js";
 import { CHANNEL_METHOD } from "../src/notifications.js";
 import * as registry from "../src/registry.js";
 import { createCodexPeer, serverFrame } from "./helpers/codex-peer.js";
+import { BUS_MESSAGE_LABEL } from "../src/bus-label.js";
 
 const cleanup: Array<() => Promise<void>> = [];
 
@@ -148,7 +149,7 @@ describe("HTTP Codex nudge delivery", () => {
       .toEqual(["initialize", "initialized", "thread/read", "turn/start"]);
     expect(peer.records.find(({ connection, message }) => connection === 1 && message.method === "turn/start")?.message.params)
       .toMatchObject({ threadId: "isolated-thread", input: [{
-        type: "text", text: `<bcast group="${group}"> [runtime-sender@test-remote] second runtime message`,
+        type: "text", text: `${BUS_MESSAGE_LABEL} <bcast group="${group}"> [runtime-sender@test-remote] second runtime message`,
       }] });
     expect(errors).toHaveBeenCalledTimes(1);
     await vi.waitFor(() => expect(codex.notifications).toHaveLength(2), { interval: 1 });

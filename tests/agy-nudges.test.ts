@@ -6,6 +6,7 @@ import {
   formatAgyNudge,
   type TmuxRunner,
 } from "../src/agy-nudges.js";
+import { BUS_MESSAGE_LABEL as L } from "../src/bus-label.js";
 
 const RULE = "─".repeat(60);
 const screen = (composer: string, footer: string) =>
@@ -35,12 +36,12 @@ function clock() {
 
 describe("formatAgyNudge", () => {
   it("tags a DM like the Codex nudge", () => {
-    expect(formatAgyNudge(message)).toBe("<dm> [klod@serval] Neon works");
+    expect(formatAgyNudge(message)).toBe(L + " <dm> [klod@serval] Neon works");
   });
 
   it("tags a broadcast with its group and keeps it on one line", () => {
     expect(formatAgyNudge({ ...message, kind: "broadcast", group: "default", content: "line one\n\nline two\r\n" }))
-      .toBe('<bcast group="default"> [klod@serval] line one line two');
+      .toBe(L + ' <bcast group="default"> [klod@serval] line one line two');
   });
 });
 
@@ -95,7 +96,7 @@ describe("AgyPaneDelivery", () => {
     await delivery.enqueue(message);
 
     expect(sent).toEqual([
-      ["send-keys", "-t", "%46", "-l", "<dm> [klod@serval] Neon works"],
+      ["send-keys", "-t", "%46", "-l", L + " <dm> [klod@serval] Neon works"],
       ["send-keys", "-t", "%46", "Enter"],
     ]);
   });
@@ -118,8 +119,8 @@ describe("AgyPaneDelivery", () => {
     await Promise.all([first, second]);
 
     expect(sent.filter((args) => args.includes("-l")).map((args) => args.at(-1))).toEqual([
-      "<dm> [klod@serval] first",
-      "<dm> [klod@serval] second",
+      L + " <dm> [klod@serval] first",
+      L + " <dm> [klod@serval] second",
     ]);
   });
 
@@ -149,6 +150,6 @@ describe("AgyPaneDelivery", () => {
 
     await Promise.all([delivery.enqueue({ ...message, content: "lost" }), delivery.enqueue({ ...message, content: "kept" })]);
 
-    expect(sent).toEqual(["<dm> [klod@serval] kept"]);
+    expect(sent).toEqual([L + " <dm> [klod@serval] kept"]);
   });
 });

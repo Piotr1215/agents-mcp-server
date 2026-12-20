@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createConnection, type Socket } from "node:net";
 import { readFileSync } from "node:fs";
+import { BUS_MESSAGE_LABEL } from "./bus-label.js";
 
 export interface AppServerRpc {
   request(method: string, params: Record<string, unknown>): Promise<unknown>;
@@ -33,7 +34,7 @@ function nudgeText(message: CodexNudge): string {
   let tag = "<dm>";
   if (message.kind === "broadcast") tag = `<bcast group="${message.group ?? "default"}">`;
   if (message.kind === "channel") tag = `<channel name="${message.channel ?? "default"}">`;
-  return `${tag} [${message.fromAgent}@${message.originHost}] ${message.content}`;
+  return `${BUS_MESSAGE_LABEL} ${tag} [${message.fromAgent}@${message.originHost}] ${message.content}`;
 }
 
 async function readThread(rpc: AppServerRpc, threadId: string): Promise<ThreadSnapshot> {

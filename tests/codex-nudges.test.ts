@@ -9,6 +9,7 @@ import {
   resolveCodexSocketPath,
   type AppServerRpc,
 } from "../src/codex-nudges.js";
+import { BUS_MESSAGE_LABEL as L } from "../src/bus-label.js";
 
 function rpcWithThread(thread: unknown): AppServerRpc {
   return {
@@ -32,7 +33,7 @@ describe("deliverCodexNudge", () => {
     expect(await deliverCodexNudge(rpc, "thread-1", message)).toBe("started");
     expect(rpc.request).toHaveBeenLastCalledWith("turn/start", {
       threadId: "thread-1",
-      input: [{ type: "text", text: "<dm> [klod@serval] Hostile entered local" }],
+      input: [{ type: "text", text: L + " <dm> [klod@serval] Hostile entered local" }],
     });
   });
 
@@ -49,7 +50,7 @@ describe("deliverCodexNudge", () => {
     expect(rpc.request).toHaveBeenLastCalledWith("turn/steer", {
       threadId: "thread-1",
       expectedTurnId: "turn-live",
-      input: [{ type: "text", text: "<dm> [klod@serval] Hostile entered local" }],
+      input: [{ type: "text", text: L + " <dm> [klod@serval] Hostile entered local" }],
     });
   });
 
@@ -65,7 +66,7 @@ describe("deliverCodexNudge", () => {
       threadId: "thread-1",
       input: [{
         type: "text",
-        text: "<bcast group=\"rag-eval\"> [klod@serval] Hostile entered local",
+        text: L + " <bcast group=\"rag-eval\"> [klod@serval] Hostile entered local",
       }],
     });
   });

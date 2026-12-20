@@ -9,6 +9,7 @@
 import { execFile } from "node:child_process";
 import { readlinkSync } from "node:fs";
 import { basename } from "node:path";
+import { BUS_MESSAGE_LABEL } from "./bus-label.js";
 
 export type TmuxRunner = (args: string[]) => Promise<string>;
 
@@ -35,7 +36,7 @@ export function formatAgyNudge(message: AgyNudge): string {
   let tag = "<dm>";
   if (message.kind === "broadcast") tag = `<bcast group="${message.group ?? "default"}">`;
   if (message.kind === "channel") tag = `<channel name="${message.channel ?? "default"}">`;
-  return `${tag} [${message.fromAgent}@${message.originHost}] ${message.content}`
+  return `${BUS_MESSAGE_LABEL} ${tag} [${message.fromAgent}@${message.originHost}] ${message.content}`
     .replace(/\s*[\r\n]+\s*/g, " ")
     .trim();
 }
