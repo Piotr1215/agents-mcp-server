@@ -25,14 +25,21 @@ async function freePort(): Promise<number> {
   return address.port;
 }
 
-async function waitFor(read: () => boolean | Promise<boolean>, child: ChildProcess): Promise<void> {
+async function waitFor(
+  description: string,
+  read: () => boolean | Promise<boolean>,
+  child: ChildProcess,
+  output: () => string = () => "",
+): Promise<void> {
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
     if (await read()) return;
-    if (child.exitCode !== null || child.signalCode !== null) throw new Error("test process exited before becoming ready");
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(`${description}: child exited (${child.signalCode ?? child.exitCode})\n${output()}`.trimEnd());
+    }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  throw new Error("test process did not become ready");
+  throw new Error(`${description}: timed out\n${output()}`.trimEnd());
 }
 
 async function portOpen(port: number): Promise<boolean> {
@@ -78,7 +85,7 @@ describe("WebSocket NKey and JetStream integration", () => {
       broker = spawn("docker", ["run", "--rm", "--name", name, "--network", "host", "--user", `${process.getuid!()}:${process.getgid!()}`, "-v", `${dir}:${dir}`, "nats:2.15.3-alpine", "-c", configPath], { stdio: "ignore" });
     }
     children.push(broker);
-    await waitFor(() => portOpen(wsPort), broker);
+    await waitFor("NATS WebSocket listener", () => portOpen(wsPort), broker);
     const url = `ws://127.0.0.1:${wsPort}`;
 
     vi.stubEnv("AGENTS_NATS_NKEY_SEED_FILE", "");
@@ -114,10 +121,10 @@ describe("WebSocket NKey and JetStream integration", () => {
       let stdout = "";
       tail.stderr!.on("data", (data) => { stderr += data.toString(); });
       tail.stdout!.on("data", (data) => { stdout += data.toString(); });
-      await waitFor(() => stderr.includes("watching"), tail);
+      await waitFor("snd --tail readiness", () => stderr.includes("watching"), tail, () => stderr);
       const publish = spawnSync(process.execPath, ["build/snd.js", "recipient", "hello websocket"], { env, encoding: "utf8", timeout: 5000 });
       expect(publish.status, publish.stderr).toBe(0);
-      await waitFor(() => stdout.includes("hello websocket"), tail);
+      await waitFor("snd --tail message", () => stdout.includes("hello websocket"), tail, () => stderr);
     } finally {
       await transport.close();
     }
