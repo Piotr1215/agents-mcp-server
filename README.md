@@ -155,6 +155,8 @@ Register before sending messages or reading your DM/poll history. Those tools re
 
 A registered name belongs to one local session. Another session cannot replace it or deregister it. The owner may change its group or rename; renaming, deregistration, and transport close release the old name. A reconnect must reuse its existing MCP session, close the old session, or choose a free name. Lost bound sessions are not automatically reclaimed; session liveness remains a separate follow-up.
 
+Names that start with `human-via-` are reserved and `agent_register` refuses them. Relays that carry a person's messages publish through `snd` under such a name and never register, so the bus cannot see that the name is in use. This stops a session from posing as a relay through these tools. It does not stop a process that publishes to NATS directly.
+
 Codex delivery has a deadline for the whole nudge as well as socket setup and individual RPCs. A failed bridge closes and the next message can reconnect. One silent recipient cannot hold later NATS messages indefinitely.
 
 ## Tools

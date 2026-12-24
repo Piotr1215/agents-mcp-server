@@ -11,6 +11,20 @@ export function validateMessageBody(message: string): string | null {
   return null;
 }
 
+// Agents read a message from `human-via-*` as Piotr's own words. His relays
+// publish through snd and beat their own presence, so they never register or
+// claim a name, and nothing else stops a session from taking one. This keeps a
+// confused or steered agent from posing as him. A process that publishes to
+// NATS directly is not covered.
+const RELAY_NAME = /^\s*human-via-/i;
+
+export function validateAgentName(name: string): string | null {
+  if (RELAY_NAME.test(name)) {
+    return `'${name}' is reserved for the relays that carry a person's messages`;
+  }
+  return null;
+}
+
 export function validateDmTarget(sender: string, target: string): string | null {
   if (sender === target) {
     return "cannot DM self; use channel_send for self-scratch";
