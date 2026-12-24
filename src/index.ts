@@ -41,6 +41,7 @@ import {
   validateDmTarget,
   dmTargetIsReachable,
   broadcastGroupIsReachable,
+  validateAgentName,
 } from "./validation.js";
 import {
   CodexAppServerSocket,
@@ -276,6 +277,9 @@ export function createMcpServer(
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ name, group }) => withReady(async () => {
+      const nameErr = validateAgentName(name);
+      if (nameErr) throw new ToolFailure(`${nameErr}. Register under a name that says what you do.`);
+
       const groupName = group || "default";
       const host = natsTransport?.getHost() ?? "local";
       const agentId = registry.generateAgentId(name, host);

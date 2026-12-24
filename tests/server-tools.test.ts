@@ -307,6 +307,30 @@ describe("bus-wide name claims", () => {
 
   afterEach(() => setNameClaims(null));
 
+  // The relays that carry Piotr's words publish through snd and send their own
+  // presence beats, so none of them holds a claim on its name.
+  it.each(["human-via-signal", "human-via-chatgpt", "human-via-anything", " Human-Via-Signal"])(
+    "never registers a session as the relay name %j, relay running or not", async (name) => {
+      setNameClaims(new NameClaims(async () => memoryStore()));
+      const transport = fakeTransport();
+      const session = await caller(transport);
+      const refused = await session.register(name, "adhoc");
+      expect(refused.isError).toBe(true);
+      expect(JSON.stringify(refused.content)).toMatch(/reserved for the relays/);
+      expect(session.binding()).toBeNull();
+      expect(registry.getAgentByName(name)).toBeNull();
+      expect(transport.trackLocal).not.toHaveBeenCalled();
+      const sent = await session.call("agent_dm", { name, to: "triage", message: "hello" });
+      expect(sent.isError).toBe(true);
+    });
+
+  it("keeps the session's own name when it asks for a relay name", async () => {
+    const session = await caller(fakeTransport());
+    await session.register("hello-test", "adhoc");
+    expect((await session.register("human-via-signal", "adhoc")).isError).toBe(true);
+    expect(session.binding()?.name).toBe("hello-test");
+  });
+
   it("refuses a name another server process holds, and frees it on deregister", async () => {
     const store = memoryStore();
     setNameClaims(new NameClaims(async () => store));
