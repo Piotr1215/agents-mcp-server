@@ -6,10 +6,10 @@ import { NameClaims, type ClaimStore } from "../src/claims.js";
 import * as registry from "../src/registry.js";
 import * as history from "../src/history.js";
 import { NatsTransport } from "../src/nats.js";
-import { resolveWorkerDm } from "../src/dm-intake.js";
+import { sendToIntake } from "../src/dm-intake.js";
 
 vi.mock("../src/dm-intake.js", () => ({
-  resolveWorkerDm: vi.fn(async (): Promise<"resolved" | "show" | "fallback"> => "resolved"),
+  sendToIntake: vi.fn(async (from: string, to: string): Promise<string | null> => from === "worker" && to === "triage" ? "0123456789abcd" : null),
   shouldRouteWorkerDm: (from: string, to: string) => from === "worker" && to === "triage",
 }));
 
@@ -184,7 +184,7 @@ describe("MCP session ownership", () => {
   });
 
   it.each(["sync rejection", "async rejection", "missing ack", "closed transport", "acknowledged"])(
-    "handles resolved history publish: %s", async (mode) => {
+    "never wakes the target for a DM intake took: history publish %s", async (mode) => {
       const bus = new NatsTransport({ url: "fake", host: "test-local" });
       const attempts: Array<{ subject: string; payload: any }> = [];
       const publishHistory = vi.fn((subject: string, data: Uint8Array) => {
@@ -200,45 +200,27 @@ describe("MCP session ownership", () => {
       };
       Object.assign(bus, { nc: connection, closed: mode === "closed transport" });
       const transport = fakeTransport();
-      const live = vi.fn(bus.publishDirectMessage.bind(bus));
-      transport.publishDirectMessage = live;
+      transport.publishDirectMessage = vi.fn(bus.publishDirectMessage.bind(bus));
       const worker = await caller(transport);
       await worker.register("worker");
-      const result = await worker.call("agent_dm", { name: "worker", to: "triage", message: "done" });
+      const result = await worker.call("agent_dm", { name: "worker", to: "triage", message: "blocked | gordon: act" });
       expect(result.isError).not.toBe(true);
-      expect(resolveWorkerDm).toHaveBeenCalled();
-      const calls = live.mock.calls;
-      expect(calls).toHaveLength(mode === "acknowledged" ? 1 : 2);
-      expect(calls[0][3]).toBe(true);
-      if (mode !== "acknowledged") {
-        expect(calls[1][3]).toBe(false);
-        expect(calls[1][4]).toEqual(calls[0][4]);
-        expect((result.content[0] as { text: string }).text).not.toContain("recorded");
-        if (mode !== "closed transport") {
-          expect(attempts.map(a => a.subject)).toEqual(["agents.dm.dHJpYWdl.resolved", "agents.dm.dHJpYWdl"]);
-          expect(attempts[1].payload.message_id).toBe(attempts[0].payload.message_id);
-          expect(attempts[1].payload.message_ts).toBe(attempts[0].payload.message_ts);
-        }
-      } else {
-        expect((result.content[0] as { text: string }).text).toContain("recorded");
-        expect(attempts).toHaveLength(1);
-      }
+      expect((result.content[0] as { text: string }).text).toContain("[event_id:0123456789abcd]");
+      expect(attempts.map(a => a.subject)).toEqual(mode === "closed transport" ? [] : ["agents.dm.dHJpYWdl.resolved"]);
     },
   );
 
-  it.each(["show", "fallback"] as const)("delivers the full body for %s", async (route) => {
-    vi.mocked(resolveWorkerDm).mockResolvedValueOnce(route);
+  it("delivers the DM live, unchanged, when intake does not take it", async () => {
+    vi.mocked(sendToIntake).mockResolvedValueOnce(null);
     const transport = fakeTransport();
     const worker = await caller(transport);
     await worker.register("worker");
     const body = "first line\nsecond line";
     await worker.call("agent_dm", { name: "worker", to: "triage", message: body });
+    expect(transport.publishDirectMessage).toHaveBeenCalledTimes(1);
     const [to, from, delivered, historyOnly, identity] = vi.mocked(transport.publishDirectMessage).mock.calls[0];
-    expect(to).toBe("triage");
-    expect(from).toBe("worker");
-    expect(historyOnly).toBe(false);
-    expect(delivered).toBe(route === "show" ? `${body} [event_id:${identity!.id}]` : body);
-    expect(resolveWorkerDm).toHaveBeenCalledWith("worker", "triage", body, identity!.id, identity!.ts);
+    expect([to, from, delivered, historyOnly]).toEqual(["triage", "worker", body, false]);
+    expect(sendToIntake).toHaveBeenCalledWith("worker", "triage", body, identity!.id, identity!.ts);
   });
 
   it("releases the previous name when the owner renames", async () => {

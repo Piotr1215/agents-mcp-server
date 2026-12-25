@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { resolveWorkerDm, shouldRouteWorkerDm } from "./dm-intake.js";
+import { sendToIntake, shouldRouteWorkerDm } from "./dm-intake.js";
 // PROJECT: claude-automation, agent-lifecycle, agents-mcp-homelab-deploy
 // Issue: https://github.com/Piotr1215/claude/issues/42 (lineage), #129 (DuckDB drop)
 //
@@ -407,21 +407,19 @@ export function createMcpServer(
       logToFile("DM", `${name} -> ${to}: ${message}`);
       const id = randomUUID();
       const ts = new Date().toISOString();
-      const route = await resolveWorkerDm(name, to, message, id, ts);
-      if (shouldRouteWorkerDm(name, to)) {
-        if (route === "resolved") {
-          try {
-            await natsTransport.publishDirectMessage(to, name, message, true, { id, ts });
-            return `DM recorded for ${to}; intake resolved it.`;
-          } catch {
-            // History was not confirmed; fall back to the normal live path once.
-          }
+      const eventId = await sendToIntake(name, to, message, id, ts);
+      if (eventId) {
+        // Intake owns the delivery now. A history copy that fails is logged:
+        // a live copy instead would wake the target Intake may have held it from.
+        try {
+          await natsTransport.publishDirectMessage(to, name, message, true, { id, ts });
+        } catch (err) {
+          logToFile("DM", `history copy of ${id} failed: ${err instanceof Error ? err.message : err}`);
         }
-        const delivered = route === "show" ? `${message} [event_id:${id}]` : message;
-        natsTransport.publishDirectMessage(to, name, delivered, false, { id, ts });
-      } else {
-        natsTransport.publishDirectMessage(to, name, message);
+        return `DM recorded for ${to}; intake decides when it is delivered [event_id:${eventId}].`;
       }
+      if (shouldRouteWorkerDm(name, to)) natsTransport.publishDirectMessage(to, name, message, false, { id, ts });
+      else natsTransport.publishDirectMessage(to, name, message);
       if (!reachable) return `queued for ${to} (not registered)`;
       return `DM published to '${to}' over NATS. Live delivery happens when the recipient session is registered (agent_register auto-binds); otherwise the message stays in dm_history for catch-up.`;
     }),
