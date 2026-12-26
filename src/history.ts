@@ -67,9 +67,6 @@ function encode(value: string): string {
   return Buffer.from(value, "utf-8").toString("base64url");
 }
 
-// Open an ephemeral consumer, drain up to `limit` messages matching the given
-// subject filter, delete the consumer, return raw-shape messages in ascending
-// stream-seq order. Callers project to the tool-specific response shape.
 interface RawEnvelope {
   stream_seq: number;
   subject: string;
@@ -87,57 +84,35 @@ interface RawEnvelope {
   };
 }
 
-async function drain(filterSubjects: string[], limit: number, minSeq?: number, matches?: (env: RawEnvelope) => boolean): Promise<RawEnvelope[]> {
-  if (!nc) throw new Error("history: init() not called");
-  const js = nc.jetstream();
-  const jsm = await nc.jetstreamManager();
+// The server says how many messages it will send, so a read ends when they are
+// in. These two only stop a read on a link that broke or crawls.
+const READ_TIMEOUT_MS = 30_000;
+const STALL_MS = 5_000;
+const FIRST_WINDOW = 1_000;
 
-  const consumerConfig: Record<string, unknown> = {
+// Read the messages from startSeq on, oldest first, through an ephemeral
+// consumer: at most `max`, or all of them except the newest `skipNewest`.
+async function readFrom(filterSubjects: string[], startSeq: number, want: { max?: number; skipNewest?: number }): Promise<{ read: number; out: RawEnvelope[] }> {
+  const jsm = await nc!.jetstreamManager();
+  const info = await jsm.consumers.add(STREAM_NAME, {
     ack_policy: "none",
-    inactive_threshold: 30_000_000_000,
+    inactive_threshold: 60_000_000_000,
     max_deliver: 1,
-  };
-  if (filterSubjects.length === 1) {
-    consumerConfig.filter_subject = filterSubjects[0];
-  } else if (filterSubjects.length > 1) {
-    consumerConfig.filter_subjects = filterSubjects;
-  }
-
-  // For paginated reads (since_id), `by_start_sequence` is exact. For "latest
-  // N" reads, deliver_policy:"all" + max_messages:limit returns the OLDEST N
-  // because JetStream serves matching messages in stream-seq ascending order.
-  // To return the NEWEST N, fetch every matching message (bounded by the
-  // per-subject retention cap, default 10k) and slice the tail. The cost is
-  // bounded; correctness is exact.
-  let fetchLimit = limit;
-  if (minSeq && minSeq > 0) {
-    consumerConfig.deliver_policy = "by_start_sequence";
-    consumerConfig.opt_start_seq = minSeq + 1;
-  } else {
-    consumerConfig.deliver_policy = "all";
-    try {
-      let matchingTotal = 0;
-      for (const filter of filterSubjects) {
-        const streamInfo = await jsm.streams.info(STREAM_NAME, { subjects_filter: filter } as never);
-        const counts = (streamInfo.state as { subjects?: Record<string, number> }).subjects ?? {};
-        matchingTotal += Object.values(counts).reduce((a, b) => a + b, 0);
-      }
-      if (matchingTotal > 0) fetchLimit = matchingTotal;
-    } catch (err) {
-      if (matches) throw err;
-      console.error("[history] subject info fetch failed, falling back to limit:", err);
-    }
-  }
-
-  const info = await jsm.consumers.add(STREAM_NAME, consumerConfig as never);
-  const consumerName = info.name;
+    ...(filterSubjects.length === 1 ? { filter_subject: filterSubjects[0] } : { filter_subjects: filterSubjects }),
+    deliver_policy: "by_start_sequence",
+    opt_start_seq: startSeq,
+  } as never);
   const out: RawEnvelope[] = [];
+  let read = 0;
   try {
-    const consumer = await js.consumers.get(STREAM_NAME, consumerName);
-    // nats.js rejects expires < 1000ms. Keep this tight enough that history
-    // queries don't stall on empty streams, but above the client's floor.
-    const iter = await consumer.fetch({ max_messages: fetchLimit, expires: 1000 });
+    const count = Math.min(info.num_pending - (want.skipNewest ?? 0), want.max ?? Infinity);
+    if (count <= 0) return { read, out };
+    const consumer = await nc!.jetstream().consumers.get(STREAM_NAME, info.name);
+    const iter = await consumer.fetch({ max_messages: count, expires: READ_TIMEOUT_MS });
+    const stall = setTimeout(() => iter.stop(), STALL_MS);
     for await (const m of iter) {
+      stall.refresh();
+      read++;
       try {
         const payload = JSON.parse(Buffer.from(m.data).toString("utf-8"));
         out.push({
@@ -150,21 +125,37 @@ async function drain(filterSubjects: string[], limit: number, minSeq?: number, m
         console.error("[history] bad message payload, skipping:", err);
       }
     }
+    clearTimeout(stall);
+    // A short read must not look like a short history.
+    if (read < count) throw new Error(`history read stopped after ${read} of ${count} messages; try again`);
   } finally {
-    await jsm.consumers.delete(STREAM_NAME, consumerName).catch(() => { /* best effort */ });
+    await jsm.consumers.delete(STREAM_NAME, info.name).catch(() => { /* best effort */ });
   }
-  if (matches) {
-    for (let i = out.length - 1; i >= 0; i--) {
-      if (!matches(out[i])) out.splice(i, 1);
-    }
+  return { read, out };
+}
+
+// With minSeq: the first `limit` messages after it. Without: the newest
+// `limit`. JetStream only reads forward, and a busy inbox holds megabytes, so
+// the newest are found by reading a window at the end of the stream and moving
+// its start back until enough messages match. Always in ascending seq order.
+async function drain(filterSubjects: string[], limit: number, minSeq?: number, matches: (env: RawEnvelope) => boolean = () => true): Promise<RawEnvelope[]> {
+  if (!nc) throw new Error("history: init() not called");
+  if (minSeq && minSeq > 0) return (await readFrom(filterSubjects, minSeq + 1, { max: limit })).out.filter(matches);
+
+  const { state } = await (await nc.jetstreamManager()).streams.info(STREAM_NAME);
+  let found: RawEnvelope[] = [];
+  let seen = 0;
+  let before = state.last_seq + 1;
+  for (let window = FIRST_WINDOW; before > state.first_seq && found.length < limit; window *= 4) {
+    const start = Math.max(state.first_seq, before - window, 1);
+    const { read, out } = await readFrom(filterSubjects, start, { skipNewest: seen });
+    seen += read;
+    // A message published since the last window shifts the count, so the read
+    // can run into messages the last window already returned.
+    found = [...out.filter((e) => e.stream_seq < before && matches(e)), ...found];
+    before = start;
   }
-  out.sort((a, b) => a.stream_seq - b.stream_seq);
-  // For "latest N" reads, the fetch above pulled every matching message; slice
-  // off the head so callers get the newest `limit`.
-  if (!minSeq || minSeq <= 0) {
-    if (out.length > limit) out.splice(0, out.length - limit);
-  }
-  return out;
+  return found.slice(-limit);
 }
 
 function classify(subject: string): "DM" | "CHANNEL" | "BROADCAST" {
